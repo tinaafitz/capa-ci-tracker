@@ -9,9 +9,9 @@
  * with a scheduled run (or another manual refresh of the same source).
  *
  * Request body (optional JSON):
- *   { "source": "jenkins" | "prow" | "both" }
- * Absent or invalid → "both" (preserves the original button behaviour, which
- * sends no source field).
+ *   { "source": "jenkins" | "prow" | "github" | "both" }
+ * Absent or invalid → "both", which runs every source (preserves the original
+ * button behaviour, which sends no source field).
  *
  * Responses (status → body) — the discriminator is `reason`, not prose:
  *   200 { ok: true, sources, jenkins?, prow? }             — requested agent(s) succeeded
@@ -42,10 +42,11 @@ function parseSources(body: unknown): IngestSources {
       ? (body as { source?: unknown }).source
       : undefined;
 
-  if (source === 'jenkins') return { jenkins: true, prow: false };
-  if (source === 'prow') return { jenkins: false, prow: true };
-  // 'both', absent, or anything unrecognised → run both (back-compat default).
-  return { jenkins: true, prow: true };
+  if (source === 'jenkins') return { jenkins: true, prow: false, github: false };
+  if (source === 'prow') return { jenkins: false, prow: true, github: false };
+  if (source === 'github') return { jenkins: false, prow: false, github: true };
+  // 'both', absent, or anything unrecognised → run all sources (back-compat default).
+  return { jenkins: true, prow: true, github: true };
 }
 
 ingestRouter.post('/refresh-ingest', async (req, res) => {

@@ -251,7 +251,7 @@ export function BuildHistoryTable({
             <div className="flex min-h-[44px] flex-col gap-1.5">
               {/* Title row: source prefix + job name + build ref */}
               <span className="flex items-center gap-2 min-w-0">
-                <span className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${src === 'jenkins' ? 'text-sky-500' : src === 'prow' ? 'text-indigo-500' : 'text-muted-foreground/60'}`}>
+                <span className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${src === 'jenkins' ? 'text-sky-500' : src === 'prow' ? 'text-indigo-500' : src === 'github' ? 'text-emerald-500' : 'text-muted-foreground/60'}`}>
                   {src}
                 </span>
                 {jobName}
@@ -381,6 +381,7 @@ export function BuildHistoryTable({
             { value: 'all', label: 'All Jobs' },
             { value: 'jenkins', label: 'Jenkins' },
             { value: 'prow', label: 'Prow' },
+            { value: 'github', label: 'GitHub' },
           ]}
           className="w-40 h-8"
         />
@@ -565,6 +566,16 @@ function buildParamChips(build) {
         ? JSON.parse(build.parameters || '{}')
         : build.parameters || {}
 
+    if (build.source === 'github') {
+      const identity = []
+      const extra = []
+      if (params.workflow) identity.push(`workflow:${params.workflow}`)
+      if (params.event) extra.push(`event:${params.event}`)
+      if (params.head_branch) extra.push(`branch:${params.head_branch}`)
+      if (params.run_attempt > 1) extra.push(`attempt:${params.run_attempt}`)
+      return { identity, extra, featureGroup }
+    }
+
     if (build.source === 'prow') {
       const identity = []
       const extra = []
@@ -621,6 +632,7 @@ function extractRepo(jobName, source) {
       return `${parts[0]}/${parts.slice(1).join('-')}`
     }
   }
+  if (source === 'github' && jobName) return jobName.split('/').slice(0, 2).join('/')
   if (source === 'jenkins') return 'stolostron/rosa-hcp-e2e-test'
   return null
 }

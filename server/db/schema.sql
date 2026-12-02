@@ -11,7 +11,7 @@
 
 CREATE TABLE IF NOT EXISTS builds (
   id              TEXT        PRIMARY KEY,
-  source          TEXT        NOT NULL CHECK (source IN ('jenkins', 'prow')),
+  source          TEXT        NOT NULL CHECK (source IN ('jenkins', 'prow', 'github')),
   external_id     TEXT        NOT NULL,
   job_name        TEXT        NOT NULL,
   job_url         TEXT,
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS failure_streaks (
   id                    TEXT        PRIMARY KEY,
   job_name              TEXT        NOT NULL,
   source                TEXT        NOT NULL DEFAULT 'prow'
-                                    CHECK (source IN ('jenkins', 'prow')),
+                                    CHECK (source IN ('jenkins', 'prow', 'github')),
   status                TEXT        NOT NULL DEFAULT 'active'
                                     CHECK (status IN ('active', 'partial_fix', 'resolved')),
   started_at            TEXT        NOT NULL,

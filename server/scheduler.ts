@@ -22,6 +22,7 @@ import { config } from './config.js';
 import { db } from './db/connection.js';
 import { run as ingestJenkins } from './agents/ingest-jenkins.js';
 import { run as ingestProw } from './agents/ingest-prow.js';
+import { run as ingestGithub } from './agents/ingest-github.js';
 import { run as resolutionTracker } from './agents/resolution-tracker.js';
 import type { AgentResult } from './agents/ingest-jenkins.js';
 
@@ -62,6 +63,7 @@ function buildLogsCleanup(): void {
 
 let jenkinsRunning = false;
 let prowRunning = false;
+let githubRunning = false;
 
 // ---------------------------------------------------------------------------
 // On-demand ingest runner (shared by cron callbacks and the refresh endpoint)
@@ -79,14 +81,16 @@ export interface IngestResult {
   message?: string;
   jenkins?: AgentResult;
   prow?: AgentResult;
+  github?: AgentResult;
   /** Which sources were actually run this call (echoes the request). */
-  sources?: { jenkins: boolean; prow: boolean };
+  sources?: { jenkins: boolean; prow: boolean; github: boolean };
 }
 
-/** Which ingest sources to run. Both default to true (preserves old callers). */
+/** Which ingest sources to run. Each defaults to true when omitted. */
 export interface IngestSources {
   jenkins?: boolean;
   prow?: boolean;
+  github?: boolean;
 }
 
 // Overall per-source wall-clock guard. This is the outer safety net that bounds
@@ -148,7 +152,8 @@ async function runAgentWithTimeout(
 export async function runIngestOnce(sources?: IngestSources): Promise<IngestResult> {
   const runJenkins = sources?.jenkins ?? true;
   const runProw = sources?.prow ?? true;
-  const ranSources = { jenkins: runJenkins, prow: runProw };
+  const runGithub = sources?.github ?? true;
+  const ranSources = { jenkins: runJenkins, prow: runProw, github: runGithub };
 
   const disableIngest = process.env.DISABLE_INGEST === 'true';
   if (disableIngest) {
@@ -157,12 +162,13 @@ export async function runIngestOnce(sources?: IngestSources): Promise<IngestResu
 
   // Only 409 if a REQUESTED source is already running. A busy source we're not
   // asked to run must not block the one we are.
-  if ((runJenkins && jenkinsRunning) || (runProw && prowRunning)) {
+  if ((runJenkins && jenkinsRunning) || (runProw && prowRunning) || (runGithub && githubRunning)) {
     return { ok: false, reason: 'running', message: 'ingest already running', sources: ranSources };
   }
 
   let jenkinsResult: AgentResult | undefined;
   let prowResult: AgentResult | undefined;
+  let githubResult: AgentResult | undefined;
 
   if (runJenkins) {
     jenkinsRunning = true;
@@ -186,15 +192,28 @@ export async function runIngestOnce(sources?: IngestSources): Promise<IngestResu
     }
   }
 
+  if (runGithub) {
+    githubRunning = true;
+    try {
+      console.log('[ingest] ingest-github starting');
+      githubResult = await runAgentWithTimeout('github', ingestGithub);
+      console.log(`[ingest] ingest-github done: ${githubResult.success ? 'ok' : githubResult.message}`);
+    } finally {
+      githubRunning = false;
+    }
+  }
+
   // Derive top-level ok from the ACTUAL agent results — but only from sources
   // that actually ran. A source that wasn't requested doesn't drag ok to false.
   const ok =
     (!runJenkins || jenkinsResult!.success) &&
-    (!runProw || prowResult!.success);
+    (!runProw || prowResult!.success) &&
+    (!runGithub || githubResult!.success);
 
   const result: IngestResult = { ok, sources: ranSources };
   if (jenkinsResult) result.jenkins = jenkinsResult;
   if (prowResult) result.prow = prowResult;
+  if (githubResult) result.github = githubResult;
   return result;
 }
 
@@ -204,6 +223,7 @@ export async function runIngestOnce(sources?: IngestSources): Promise<IngestResu
 
 const DEFAULT_JENKINS_CRON = '0 5 * * *';
 const DEFAULT_PROW_CRON = '2 5 * * *';
+const DEFAULT_GITHUB_CRON = '*/15 * * * *';
 
 function resolveExpr(envVar: string, defaultExpr: string): string {
   const val = process.env[envVar];
@@ -227,6 +247,7 @@ export function startScheduler(): void {
 
   const jenkinsCron = resolveExpr('INGEST_JENKINS_CRON', DEFAULT_JENKINS_CRON);
   const prowCron = resolveExpr('INGEST_PROW_CRON', DEFAULT_PROW_CRON);
+  const githubCron = resolveExpr('INGEST_GITHUB_CRON', DEFAULT_GITHUB_CRON);
 
   // ingest-jenkins: daily at 05:00 UTC (env-overridable via INGEST_JENKINS_CRON).
   //
@@ -237,7 +258,7 @@ export function startScheduler(): void {
   // (that would double-acquire and self-409).
   cron.schedule(jenkinsCron, async () => {
     console.log('[cron] ingest-jenkins starting');
-    const result = await runIngestOnce({ jenkins: true, prow: false }).catch(err => ({
+    const result = await runIngestOnce({ jenkins: true, prow: false, github: false }).catch(err => ({
       ok: false,
       message: err instanceof Error ? err.message : String(err),
     }));
@@ -256,7 +277,7 @@ export function startScheduler(): void {
   // the running guard managed entirely by runIngestOnce.
   cron.schedule(prowCron, async () => {
     console.log('[cron] ingest-prow starting');
-    const result = await runIngestOnce({ jenkins: false, prow: true }).catch(err => ({
+    const result = await runIngestOnce({ jenkins: false, prow: true, github: false }).catch(err => ({
       ok: false,
       message: err instanceof Error ? err.message : String(err),
     }));
@@ -267,6 +288,24 @@ export function startScheduler(): void {
       const agentMsg = 'prow' in result ? result.prow?.message : undefined;
       const detail = reason ?? agentMsg ?? result.message ?? 'failed';
       console.log(`[cron] ingest-prow done: ${detail}`);
+    }
+  }, { timezone: 'UTC' });
+
+  // ingest-github: every 15 minutes by default (env-overridable via INGEST_GITHUB_CRON).
+  // Same delegation pattern as Jenkins/Prow above.
+  cron.schedule(githubCron, async () => {
+    console.log('[cron] ingest-github starting');
+    const result = await runIngestOnce({ jenkins: false, prow: false, github: true }).catch(err => ({
+      ok: false,
+      message: err instanceof Error ? err.message : String(err),
+    }));
+    if (result.ok) {
+      console.log('[cron] ingest-github done: ok');
+    } else {
+      const reason = 'reason' in result ? result.reason : undefined;
+      const agentMsg = 'github' in result ? result.github?.message : undefined;
+      const detail = reason ?? agentMsg ?? result.message ?? 'failed';
+      console.log(`[cron] ingest-github done: ${detail}`);
     }
   }, { timezone: 'UTC' });
 
@@ -320,6 +359,6 @@ export function startScheduler(): void {
   }, { timezone: 'UTC' });
 
   console.log(
-    `[scheduler] 6 cron jobs registered (jenkins: ${jenkinsCron}, prow: ${prowCron})`
+    `[scheduler] 7 cron jobs registered (jenkins: ${jenkinsCron}, prow: ${prowCron}, github: ${githubCron})`
   );
 }
