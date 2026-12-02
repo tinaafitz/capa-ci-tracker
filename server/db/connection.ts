@@ -17,9 +17,57 @@ db.exec('PRAGMA synchronous = FULL');  // FULL ensures durability, prevents "rea
 db.exec('PRAGMA cache_size = -64000');
 db.exec('PRAGMA temp_store = MEMORY');
 
+// SQLite cannot ALTER a CHECK constraint, so databases created before the
+// 'github' source was added still reject source='github'. Rebuild those tables
+// once (SQLite's documented 12-step procedure: create new, copy, drop, rename).
+// Foreign keys must be off during the swap; child-table FKs keep referencing
+// the table by name, so they resolve to the rebuilt table afterwards.
+function migrateSourceCheck(table: string): void {
+  const row = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(table) as { sql: string } | undefined;
+  if (!row || row.sql.includes(`'github'`)) return;
+
+  const newSql = row.sql
+    .replace(new RegExp(`CREATE TABLE\\s+(IF NOT EXISTS\\s+)?"?${table}"?`), `CREATE TABLE ${table}_new`)
+    .replace(`CHECK (source IN ('jenkins', 'prow'))`, `CHECK (source IN ('jenkins', 'prow', 'github'))`);
+  if (!newSql.includes(`'github'`)) {
+    throw new Error(`[db] could not rewrite source CHECK for table "${table}"`);
+  }
+
+  const cols = (db.prepare(`PRAGMA table_info("${table}")`).all() as unknown as ColumnInfo[])
+    .map((c) => c.name)
+    .join(', ');
+
+  console.log(`[db] migrating ${table}: adding 'github' to source CHECK`);
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN');
+    // Views that read this table make ALTER ... RENAME fail while the table is
+    // missing. Views hold no data and are recreated from schema.sql right after.
+    const views = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'view'`)
+      .all() as unknown as { name: string }[];
+    for (const v of views) db.exec(`DROP VIEW IF EXISTS "${v.name}"`);
+    db.exec(newSql);
+    db.exec(`INSERT INTO ${table}_new (${cols}) SELECT ${cols} FROM ${table}`);
+    db.exec(`DROP TABLE ${table}`);
+    db.exec(`ALTER TABLE ${table}_new RENAME TO ${table}`);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
 // Apply schema (idempotent -- uses CREATE TABLE IF NOT EXISTS / CREATE VIEW IF NOT EXISTS)
 // Views are only created if they don't exist; they are NOT dropped/recreated on every startup
 // to avoid losing data or disrupting concurrent queries.
+migrateSourceCheck('builds');
+migrateSourceCheck('failure_streaks');
+
 const schemaPath = path.join(__dirname, 'schema.sql');
 const schemaSql = fs.readFileSync(schemaPath, 'utf-8');
 db.exec(schemaSql);

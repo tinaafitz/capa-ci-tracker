@@ -9,9 +9,10 @@ const API_URL = import.meta.env.VITE_API_URL || '/api'
 const CLIENT_TIMEOUT_MS = 310_000
 
 const SOURCE_OPTIONS = [
-  { value: 'both', label: 'Both' },
+  { value: 'both', label: 'All' },
   { value: 'jenkins', label: 'Jenkins' },
   { value: 'prow', label: 'Prow' },
+  { value: 'github', label: 'GitHub' },
 ]
 
 /**
@@ -32,7 +33,7 @@ const SOURCE_OPTIONS = [
  */
 export function RefreshIngestButton({ onRefreshed }) {
   const [state, setState] = useState('idle') // idle | loading | success | alreadyRunning | disabled | error
-  const [source, setSource] = useState('both') // both | jenkins | prow
+  const [source, setSource] = useState('both') // both | jenkins | prow | github
   const timerRef = useRef(null)
 
   // Auto-reset transient states back to idle

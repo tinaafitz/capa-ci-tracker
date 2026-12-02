@@ -49,7 +49,7 @@ function getStageLink(stage, props) {
 function getStageLinkLabel(stage, props) {
   switch (stage.key) {
     case 'build_failed':
-      return props.buildSource === 'prow' ? 'Prow' : 'Jenkins'
+      return props.buildSource === 'prow' ? 'Prow' : props.buildSource === 'github' ? 'GitHub' : 'Jenkins'
     case 'pr_submitted':
     case 'pr_merged':
       return props.fixPrNumber ? `PR #${props.fixPrNumber}` : 'PR'

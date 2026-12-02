@@ -9,7 +9,7 @@ import { supabase } from '@/config/supabase'
  * @param {string} filterOptions.job - 'all' | specific job_name
  * @param {string} filterOptions.status - 'all' | specific build_status
  * @param {string} filterOptions.dateRange - '24h' | '7d' | '30d' | 'all'
- * @param {string} filterOptions.source - 'all' | 'jenkins' | 'prow'
+ * @param {string} filterOptions.source - 'all' | 'jenkins' | 'prow' | 'github'
  * @param {boolean} filterOptions.hideInfra - When true, filter out infra/harness failures (is_infra=0)
  * @param {number} filterOptions.page - Page number (1-indexed)
  * @param {number} filterOptions.pageSize - Items per page (default: 20)
